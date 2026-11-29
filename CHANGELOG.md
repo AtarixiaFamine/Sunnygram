@@ -4,6 +4,85 @@ All notable changes to Sunnygram are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.2] - 2026-11-29
+
+### Changed
+
+- **Which counter an update moves is decided once per constructor instead of once per
+  update.** It was an isinstance chain, asked for every update on the receive path, and
+  the round that put containers in counter order asks it there too. An update that moves
+  no counter at all only found that out by falling through every check in the chain, and
+  that is most of the updates there are.
+
+  Which counter a constructor moves is a property of the constructor: the pts lists are
+  class membership, every constructor in the schema carrying a qts field declares it as a
+  plain int, and where a channel update keeps the channel it is about is fixed by the
+  constructor as well. So the chain runs once per constructor and the answer is kept
+  against the class. What is still settled per update is a channel update that names no
+  channel, which is a value rather than a type, and is uncounted as before.
+
+  Measured by `benchmarks/delta.py`, which runs the two shapes against each other in one
+  process and checks they answer identically first: an uncounted update is 0.32 us against
+  2.72 us, a container of the mix that actually arrives is 0.68 us per update against 2.61,
+  and a channel update that names its channel directly is 15% quicker because looking for
+  the name is now settled per type too. Nothing measured slower. Putting a 20-message
+  container in counter order went from 98.7 us to 88.3 us, which is 11% of that pass and
+  takes it from 12.4% of reading the container and ordering it to 11.2%.
+
+  Three tests pin what the per-constructor answer is allowed to rest on, since a schema
+  that made one of those fields optional would otherwise break the ordering silently and
+  only for the second update of its kind.
+
+- The docstring on the ordering pass said the scan deciding whether a container is already
+  in counter order costs nothing over the pass that had to happen anyway. Measured, it is
+  about half a microsecond per counted update, and nothing for an uncounted one. Quoting a
+  number that no run produced is the thing `benchmarks/README.md` exists to prevent.
+
+### Fixed
+
+- **A busy connection is no longer dropped because its ping was late.** The pong timeout
+  counted from when the ping was handed to the socket, but a ping goes out behind what is
+  already there, and while large files upload that can be seconds of data on a slow line.
+  The server then heard the ping late and answered late, while still answering every
+  uploaded part, and the connection was dropped as dead in the middle of the upload. A
+  connection is now dropped only when the server has said nothing at all for the pong
+  timeout, which still catches the half-open socket the ping is there for.
+
+- **A connection that dies is rebuilt at once, not when something next needs it.** The
+  home connection ends itself when its socket breaks or a ping goes unanswered, and
+  rebuilding it was left to the next call that wanted one. A program that mostly
+  listens makes no calls, so after a network blip it sat deaf, receiving nothing, until
+  the update layer's idle watchdog fired fifteen minutes later and made a call of its
+  own. The invoker now watches the connection (`Connection.wait_down`, an event rather
+  than polling), rebuilds it the moment it dies, and says something on the new session,
+  since a session the server has not heard from is sent no updates. Failed attempts
+  back off with jitter, up to thirty seconds. The idle watchdog stays as the backstop
+  for a socket that is alive and silent, which nothing here can see.
+
+- **A call and the rebuild noticing the same break no longer build two connections.**
+  Every path to a rebuild used to find the connection down and then replace it
+  unconditionally, so the second of two callers closed the connection the first had
+  just built, and every call already sent on it. The check and the rebuild are one step
+  under the lock now, and a call that fails on a connection that has since been
+  replaced puts down the old one rather than the new one.
+
+- **Closing a connection can no longer leave its socket open.** `Connection.close` stops
+  its tasks and then closes the transport, and a close that was itself cancelled between
+  the two skipped the second. The transport is closed whatever happens to the task
+  closing it. The invoker also refuses to rebuild once it has been closed, and sets that
+  before it starts closing instead of after.
+
+- **Fields that share a flag bit can no longer be written halfway.** A conditional field
+  is on the wire exactly when its bit is set, so fields on one bit go together. Setting
+  `Message(views=10)` without `forwards` raised the bit and wrote one int where the
+  reader expects two, so everything after it was read from the wrong offset, Sunnygram's
+  own reader included. A `true` flag on a bit with values had the same fault:
+  `User(bot=True)` with no `bot_info_version` promised a field that was not there. The
+  generator now finds every shared bit (73 definitions at layer 228, functions among
+  them) and the write raises `TLSerializationError` naming the fields instead.
+  Only what would be malformed is refused: values given with their flag left down still
+  write a readable object, the flag reading back raised, as before.
+
 ## [1.2.1] - 2026-08-30
 
 ### Fixed
@@ -1280,6 +1359,8 @@ wrapped.
 - No obfuscated transport, so no MTProxy.
 - The crypto has not been independently audited. See `SECURITY.md`.
 
+[1.2.2]: https://github.com/AtarixiaFamine/Sunnygram/releases/tag/v1.2.2
+[1.2.1]: https://github.com/AtarixiaFamine/Sunnygram/releases/tag/v1.2.1
 [1.2.0]: https://github.com/AtarixiaFamine/Sunnygram/releases/tag/v1.2.0
 [1.1.0]: https://github.com/AtarixiaFamine/Sunnygram/releases/tag/v1.1.0
 [1.0.1]: https://github.com/AtarixiaFamine/Sunnygram/releases/tag/v1.0.1

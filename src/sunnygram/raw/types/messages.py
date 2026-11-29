@@ -22,6 +22,7 @@ import struct
 
 from typing import TYPE_CHECKING, Self
 
+from ...errors import TLSerializationError
 from ...tl import TLObject, TLReader, TLWriter
 
 if TYPE_CHECKING:
@@ -2289,6 +2290,8 @@ class TranscribedAudio(TLObject):
         self.trial_remains_until_date = trial_remains_until_date
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.trial_remains_num is None, self.trial_remains_until_date is None}) > 1:
+            raise TLSerializationError("messages.transcribedAudio fields trial_remains_num, trial_remains_until_date share flags.1: set all of them or none")
         flags = 0
         if self.pending:
             flags |= 1 << 0

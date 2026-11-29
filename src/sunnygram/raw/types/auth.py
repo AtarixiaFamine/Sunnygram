@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Self
 
+from ...errors import TLSerializationError
 from ...tl import TLObject, TLReader, TLWriter
 
 if TYPE_CHECKING:
@@ -182,6 +183,8 @@ class Authorization(TLObject):
         self.user = user
 
     def write_body(self, w: TLWriter) -> None:
+        if self.setup_password_required and self.otherwise_relogin_days is None:
+            raise TLSerializationError("auth.authorization.setup_password_required shares flags.1 with otherwise_relogin_days, which it needs set")
         flags = 0
         if self.setup_password_required:
             flags |= 1 << 1
@@ -681,6 +684,10 @@ class SentCodeTypeFirebaseSms(TLObject):
         self.length = length
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.play_integrity_project_id is None, self.play_integrity_nonce is None}) > 1:
+            raise TLSerializationError("auth.sentCodeTypeFirebaseSms fields play_integrity_project_id, play_integrity_nonce share flags.2: set all of them or none")
+        if len({self.receipt is None, self.push_timeout is None}) > 1:
+            raise TLSerializationError("auth.sentCodeTypeFirebaseSms fields receipt, push_timeout share flags.1: set all of them or none")
         flags = 0
         if self.nonce is not None:
             flags |= 1 << 0

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Self
 
+from ...errors import TLSerializationError
 from ...tl import TLObject, TLReader, TLWriter
 
 if TYPE_CHECKING:
@@ -143,6 +144,8 @@ class BoostsStatus(TLObject):
         self.my_boost_slots = my_boost_slots
 
     def write_body(self, w: TLWriter) -> None:
+        if self.my_boost and self.my_boost_slots is None:
+            raise TLSerializationError("premium.boostsStatus.my_boost shares flags.2 with my_boost_slots, which it needs set")
         flags = 0
         if self.my_boost:
             flags |= 1 << 2

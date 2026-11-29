@@ -517,6 +517,25 @@ class TestLifecycle:
                 await asyncio.wait_for(waiting, 5)
             assert not connection.running
 
+    async def test_a_late_pong_on_a_busy_connection_is_not_a_dead_one(self):
+        # A ping goes out behind whatever is already in the socket. While a
+        # program uploads large files that can be seconds of data, so the server
+        # hears the ping late and answers late, while still answering everything
+        # else. Timing the ping alone dropped exactly those connections.
+        async with live(ping_interval=0.01, pong_timeout=0.3) as (connection, server):
+            ping = await asyncio.wait_for(server.take(), 5)
+            assert isinstance(ping.body, functions.mtproto.PingDelayDisconnect)
+            for _ in range(10):
+                # Three times the pong timeout, the server talking throughout.
+                await asyncio.sleep(0.1)
+                await server.send(types.UpdatesTooLong())
+            assert connection.running
+            await server.send(
+                types.mtproto.Pong(msg_id=ping.msg_id, ping_id=ping.body.ping_id)
+            )
+            await asyncio.sleep(0.05)
+            assert connection.running
+
     async def test_a_dead_connection_refuses_new_calls_at_once(self):
         async with live(ping_interval=0.01, pong_timeout=0.2) as (connection, server):
             await asyncio.wait_for(server.take(), 5)

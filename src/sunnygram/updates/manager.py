@@ -711,9 +711,11 @@ def _in_counter_order(
     receive path measurably slower than not ordering at all.
 
     A container already in counter order is handed straight back, which is
-    almost all of them: the scan that decides costs nothing over the pass that
-    was needed anyway, and only a container that is really out of order pays for
-    the permutation.
+    almost all of them, and only one that is really out of order pays for the
+    permutation. Deciding which it is costs about half a microsecond per
+    counted update over the pass that had to happen anyway, and nothing for an
+    uncounted one, since those are skipped before the scan reaches them.
+    Working out the counters is the rest of this function and most of it.
     """
     pairs: list[tuple[TLObject, Counter | None]] = []
     latest: dict[tuple[str, int], int] = {}

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Self
 
+from ...errors import TLSerializationError
 from ...tl import TLObject, TLReader, TLWriter
 
 if TYPE_CHECKING:
@@ -133,6 +134,10 @@ class Password(TLObject):
         self.login_email_pattern = login_email_pattern
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.current_algo is None, self.srp_B is None, self.srp_id is None}) > 1:
+            raise TLSerializationError("account.password fields current_algo, srp_B, srp_id share flags.2: set all of them or none")
+        if self.has_password and self.current_algo is None:
+            raise TLSerializationError("account.password.has_password shares flags.2 with current_algo, srp_B, srp_id, which it needs set")
         flags = 0
         if self.has_recovery:
             flags |= 1 << 0
@@ -270,6 +275,8 @@ class PasswordInputSettings(TLObject):
         self.new_secure_settings = new_secure_settings
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.new_algo is None, self.new_password_hash is None, self.hint is None}) > 1:
+            raise TLSerializationError("account.passwordInputSettings fields new_algo, new_password_hash, hint share flags.0: set all of them or none")
         flags = 0
         if self.new_algo is not None:
             flags |= 1 << 0

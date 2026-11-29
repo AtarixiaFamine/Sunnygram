@@ -22,6 +22,7 @@ import struct
 
 from typing import TYPE_CHECKING, Self
 
+from ...errors import TLSerializationError
 from ...tl import TLObject, TLReader, TLWriter
 
 if TYPE_CHECKING:
@@ -587,6 +588,8 @@ class InputMediaUploadedPhoto(TLObject):
         self.video = video
 
     def write_body(self, w: TLWriter) -> None:
+        if self.live_photo and self.video is None:
+            raise TLSerializationError("inputMediaUploadedPhoto.live_photo shares flags.3 with video, which it needs set")
         flags = 0
         if self.spoiler:
             flags |= 1 << 2
@@ -650,6 +653,8 @@ class InputMediaPhoto(TLObject):
         self.video = video
 
     def write_body(self, w: TLWriter) -> None:
+        if self.live_photo and self.video is None:
+            raise TLSerializationError("inputMediaPhoto.live_photo shares flags.2 with video, which it needs set")
         flags = 0
         if self.spoiler:
             flags |= 1 << 1
@@ -1259,6 +1264,8 @@ class InputMediaPoll(TLObject):
         self.solution_media = solution_media
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.solution is None, self.solution_entities is None}) > 1:
+            raise TLSerializationError("inputMediaPoll fields solution, solution_entities share flags.1: set all of them or none")
         flags = 0
         if self.correct_answers is not None:
             flags |= 1 << 0
@@ -2081,6 +2088,8 @@ class InputGroupCallStream(TLObject):
         self.video_quality = video_quality
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.video_channel is None, self.video_quality is None}) > 1:
+            raise TLSerializationError("inputGroupCallStream fields video_channel, video_quality share flags.0: set all of them or none")
         flags = 0
         if self.video_channel is not None:
             flags |= 1 << 0
@@ -2332,6 +2341,10 @@ class User(TLObject):
         self.linked_community_id = linked_community_id
 
     def write_body(self, w: TLWriter) -> None:
+        if self.bot and self.bot_info_version is None:
+            raise TLSerializationError("user.bot shares flags.14 with bot_info_version, which it needs set")
+        if self.restricted and self.restriction_reason is None:
+            raise TLSerializationError("user.restricted shares flags.18 with restriction_reason, which it needs set")
         flags = 0
         if self.self_:
             flags |= 1 << 10
@@ -3103,6 +3116,8 @@ class Channel(TLObject):
         self.linked_community_id = linked_community_id
 
     def write_body(self, w: TLWriter) -> None:
+        if self.restricted and self.restriction_reason is None:
+            raise TLSerializationError("channel.restricted shares flags.9 with restriction_reason, which it needs set")
         flags = 0
         if self.creator:
             flags |= 1 << 0
@@ -3604,6 +3619,8 @@ class ChatFull(TLObject):
         self.reactions_limit = reactions_limit
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.requests_pending is None, self.recent_requesters is None}) > 1:
+            raise TLSerializationError("chatFull fields requests_pending, recent_requesters share flags.17: set all of them or none")
         flags = 0
         if self.can_set_username:
             flags |= 1 << 7
@@ -3864,6 +3881,12 @@ class ChannelFull(TLObject):
         self.guard_bot_id = guard_bot_id
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.kicked_count is None, self.banned_count is None}) > 1:
+            raise TLSerializationError("channelFull fields kicked_count, banned_count share flags.2: set all of them or none")
+        if len({self.migrated_from_chat_id is None, self.migrated_from_max_id is None}) > 1:
+            raise TLSerializationError("channelFull fields migrated_from_chat_id, migrated_from_max_id share flags.4: set all of them or none")
+        if len({self.requests_pending is None, self.recent_requesters is None}) > 1:
+            raise TLSerializationError("channelFull fields requests_pending, recent_requesters share flags.28: set all of them or none")
         flags = 0
         if self.can_view_participants:
             flags |= 1 << 3
@@ -4696,6 +4719,8 @@ class Message(TLObject):
         self.rich_message = rich_message
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.views is None, self.forwards is None}) > 1:
+            raise TLSerializationError("message fields views, forwards share flags.10: set all of them or none")
         flags = 0
         if self.out:
             flags |= 1 << 1
@@ -5128,6 +5153,8 @@ class MessageMediaPhoto(TLObject):
         self.video = video
 
     def write_body(self, w: TLWriter) -> None:
+        if self.live_photo and self.video is None:
+            raise TLSerializationError("messageMediaPhoto.live_photo shares flags.4 with video, which it needs set")
         flags = 0
         if self.spoiler:
             flags |= 1 << 3
@@ -7037,6 +7064,8 @@ class MessageActionGiftPremium(TLObject):
         self.message = message
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.crypto_currency is None, self.crypto_amount is None}) > 1:
+            raise TLSerializationError("messageActionGiftPremium fields crypto_currency, crypto_amount share flags.0: set all of them or none")
         flags = 0
         if self.crypto_currency is not None:
             flags |= 1 << 0
@@ -7310,6 +7339,10 @@ class MessageActionGiftCode(TLObject):
         self.message = message
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.currency is None, self.amount is None}) > 1:
+            raise TLSerializationError("messageActionGiftCode fields currency, amount share flags.2: set all of them or none")
+        if len({self.crypto_currency is None, self.crypto_amount is None}) > 1:
+            raise TLSerializationError("messageActionGiftCode fields crypto_currency, crypto_amount share flags.3: set all of them or none")
         flags = 0
         if self.via_giveaway:
             flags |= 1 << 0
@@ -7577,6 +7610,8 @@ class MessageActionGiftStars(TLObject):
         self.transaction_id = transaction_id
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.crypto_currency is None, self.crypto_amount is None}) > 1:
+            raise TLSerializationError("messageActionGiftStars fields crypto_currency, crypto_amount share flags.0: set all of them or none")
         flags = 0
         if self.crypto_currency is not None:
             flags |= 1 << 0
@@ -7720,6 +7755,10 @@ class MessageActionStarGift(TLObject):
         self.gift_num = gift_num
 
     def write_body(self, w: TLWriter) -> None:
+        if self.upgraded and self.upgrade_msg_id is None:
+            raise TLSerializationError("messageActionStarGift.upgraded shares flags.5 with upgrade_msg_id, which it needs set")
+        if len({self.peer is None, self.saved_id is None}) > 1:
+            raise TLSerializationError("messageActionStarGift fields peer, saved_id share flags.12: set all of them or none")
         flags = 0
         if self.name_hidden:
             flags |= 1 << 0
@@ -7887,6 +7926,8 @@ class MessageActionStarGiftUnique(TLObject):
         self.can_craft_at = can_craft_at
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.peer is None, self.saved_id is None}) > 1:
+            raise TLSerializationError("messageActionStarGiftUnique fields peer, saved_id share flags.7: set all of them or none")
         flags = 0
         if self.upgrade:
             flags |= 1 << 0
@@ -9677,6 +9718,10 @@ class PeerSettings(TLObject):
         self.photo_change_date = photo_change_date
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.request_chat_title is None, self.request_chat_date is None}) > 1:
+            raise TLSerializationError("peerSettings fields request_chat_title, request_chat_date share flags.9: set all of them or none")
+        if len({self.business_bot_id is None, self.business_bot_manage_url is None}) > 1:
+            raise TLSerializationError("peerSettings fields business_bot_id, business_bot_manage_url share flags.13: set all of them or none")
         flags = 0
         if self.report_spam:
             flags |= 1 << 0
@@ -10216,6 +10261,10 @@ class UserFull(TLObject):
         self.bot_manager_id = bot_manager_id
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.personal_channel_id is None, self.personal_channel_message is None}) > 1:
+            raise TLSerializationError("userFull fields personal_channel_id, personal_channel_message share flags2.6: set all of them or none")
+        if len({self.stars_my_pending_rating is None, self.stars_my_pending_rating_date is None}) > 1:
+            raise TLSerializationError("userFull fields stars_my_pending_rating, stars_my_pending_rating_date share flags2.18: set all of them or none")
         flags = 0
         if self.blocked:
             flags |= 1 << 0
@@ -11252,6 +11301,10 @@ class UpdateNewAuthorization(TLObject):
         self.location = location
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.date is None, self.device is None, self.location is None}) > 1:
+            raise TLSerializationError("updateNewAuthorization fields date, device, location share flags.0: set all of them or none")
+        if self.unconfirmed and self.date is None:
+            raise TLSerializationError("updateNewAuthorization.unconfirmed shares flags.0 with date, device, location, which it needs set")
         flags = 0
         if self.unconfirmed:
             flags |= 1 << 0
@@ -13305,6 +13358,8 @@ class UpdateMessagePoll(TLObject):
         self.results = results
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.peer is None, self.msg_id is None}) > 1:
+            raise TLSerializationError("updateMessagePoll fields peer, msg_id share flags.1: set all of them or none")
         flags = 0
         if self.peer is not None:
             flags |= 1 << 1
@@ -13839,6 +13894,8 @@ class UpdateReadChannelDiscussionInbox(TLObject):
         self.broadcast_post = broadcast_post
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.broadcast_id is None, self.broadcast_post is None}) > 1:
+            raise TLSerializationError("updateReadChannelDiscussionInbox fields broadcast_id, broadcast_post share flags.0: set all of them or none")
         flags = 0
         if self.broadcast_id is not None:
             flags |= 1 << 0
@@ -16672,6 +16729,8 @@ class UpdateNewBotConnection(TLObject):
         self.location = location
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.date is None, self.device is None, self.location is None}) > 1:
+            raise TLSerializationError("updateNewBotConnection fields date, device, location share flags.1: set all of them or none")
         flags = 0
         if self.confirmed:
             flags |= 1 << 0
@@ -17577,6 +17636,8 @@ class Config(TLObject):
         self.autologin_token = autologin_token
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.suggested_lang_code is None, self.lang_pack_version is None, self.base_lang_pack_version is None}) > 1:
+            raise TLSerializationError("config fields suggested_lang_code, lang_pack_version, base_lang_pack_version share flags.2: set all of them or none")
         flags = 0
         if self.default_p2p_contacts:
             flags |= 1 << 3
@@ -20614,6 +20675,10 @@ class WebPage(TLObject):
         self.attributes = attributes
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.embed_url is None, self.embed_type is None}) > 1:
+            raise TLSerializationError("webPage fields embed_url, embed_type share flags.5: set all of them or none")
+        if len({self.embed_width is None, self.embed_height is None}) > 1:
+            raise TLSerializationError("webPage fields embed_width, embed_height share flags.6: set all of them or none")
         flags = 0
         if self.has_large_media:
             flags |= 1 << 13
@@ -21542,6 +21607,8 @@ class StickerSet(TLObject):
         self.hash = hash
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.thumbs is None, self.thumb_dc_id is None, self.thumb_version is None}) > 1:
+            raise TLSerializationError("stickerSet fields thumbs, thumb_dc_id, thumb_version share flags.4: set all of them or none")
         flags = 0
         if self.archived:
             flags |= 1 << 1
@@ -24115,6 +24182,8 @@ class ChannelParticipantAdmin(TLObject):
         self.rank = rank
 
     def write_body(self, w: TLWriter) -> None:
+        if self.self_ and self.inviter_id is None:
+            raise TLSerializationError("channelParticipantAdmin.self_ shares flags.1 with inviter_id, which it needs set")
         flags = 0
         if self.can_edit:
             flags |= 1 << 0
@@ -25841,6 +25910,8 @@ class MessageFwdHeader(TLObject):
         self.psa_type = psa_type
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.saved_from_peer is None, self.saved_from_msg_id is None}) > 1:
+            raise TLSerializationError("messageFwdHeader fields saved_from_peer, saved_from_msg_id share flags.4: set all of them or none")
         flags = 0
         if self.imported:
             flags |= 1 << 7
@@ -28066,6 +28137,8 @@ class PageBlockPhoto(TLObject):
         self.webpage_id = webpage_id
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.url is None, self.webpage_id is None}) > 1:
+            raise TLSerializationError("pageBlockPhoto fields url, webpage_id share flags.0: set all of them or none")
         flags = 0
         if self.spoiler:
             flags |= 1 << 1
@@ -28206,6 +28279,8 @@ class PageBlockEmbed(TLObject):
         self.caption = caption
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.w is None, self.h is None}) > 1:
+            raise TLSerializationError("pageBlockEmbed fields w, h share flags.5: set all of them or none")
         flags = 0
         if self.full_width:
             flags |= 1 << 0
@@ -29152,6 +29227,8 @@ class Invoice(TLObject):
         self.subscription_period = subscription_period
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.max_tip_amount is None, self.suggested_tip_amounts is None}) > 1:
+            raise TLSerializationError("invoice fields max_tip_amount, suggested_tip_amounts share flags.8: set all of them or none")
         flags = 0
         if self.test:
             flags |= 1 << 0
@@ -29629,6 +29706,8 @@ class InputWebFileAudioAlbumThumbLocation(TLObject):
         self.performer = performer
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.title is None, self.performer is None}) > 1:
+            raise TLSerializationError("inputWebFileAudioAlbumThumbLocation fields title, performer share flags.1: set all of them or none")
         flags = 0
         if self.small:
             flags |= 1 << 2
@@ -35194,6 +35273,8 @@ class PollAnswer(TLObject):
         self.date = date
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.added_by is None, self.date is None}) > 1:
+            raise TLSerializationError("pollAnswer fields added_by, date share flags.1: set all of them or none")
         flags = 0
         if self.media is not None:
             flags |= 1 << 0
@@ -35417,6 +35498,8 @@ class PollAnswerVoters(TLObject):
         self.recent_voters = recent_voters
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.voters is None, self.recent_voters is None}) > 1:
+            raise TLSerializationError("pollAnswerVoters fields voters, recent_voters share flags.2: set all of them or none")
         flags = 0
         if self.chosen:
             flags |= 1 << 0
@@ -35482,6 +35565,8 @@ class PollResults(TLObject):
         self.solution_media = solution_media
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.solution is None, self.solution_entities is None}) > 1:
+            raise TLSerializationError("pollResults fields solution, solution_entities share flags.4: set all of them or none")
         flags = 0
         if self.min:
             flags |= 1 << 0
@@ -36012,6 +36097,8 @@ class CodeSettings(TLObject):
         self.app_sandbox = app_sandbox
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.token is None, self.app_sandbox is None}) > 1:
+            raise TLSerializationError("codeSettings fields token, app_sandbox share flags.8: set all of them or none")
         flags = 0
         if self.allow_flashcall:
             flags |= 1 << 0
@@ -36096,6 +36183,8 @@ class WallPaperSettings(TLObject):
         self.emoticon = emoticon
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.second_background_color is None, self.rotation is None}) > 1:
+            raise TLSerializationError("wallPaperSettings fields second_background_color, rotation share flags.4: set all of them or none")
         flags = 0
         if self.blur:
             flags |= 1 << 1
@@ -36557,6 +36646,8 @@ class UrlAuthResultRequest(TLObject):
         self.verified_app_name = verified_app_name
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.browser is None, self.platform is None, self.ip is None, self.region is None}) > 1:
+            raise TLSerializationError("urlAuthResultRequest fields browser, platform, ip, region share flags.2: set all of them or none")
         flags = 0
         if self.request_write_access:
             flags |= 1 << 0
@@ -37096,6 +37187,8 @@ class InputThemeSettings(TLObject):
         self.wallpaper_settings = wallpaper_settings
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.wallpaper is None, self.wallpaper_settings is None}) > 1:
+            raise TLSerializationError("inputThemeSettings fields wallpaper, wallpaper_settings share flags.1: set all of them or none")
         flags = 0
         if self.message_colors_animated:
             flags |= 1 << 2
@@ -38462,6 +38555,8 @@ class MessageReplies(TLObject):
         self.read_max_id = read_max_id
 
     def write_body(self, w: TLWriter) -> None:
+        if self.comments and self.channel_id is None:
+            raise TLSerializationError("messageReplies.comments shares flags.0 with channel_id, which it needs set")
         flags = 0
         if self.comments:
             flags |= 1 << 0
@@ -39551,6 +39646,8 @@ class SponsoredMessage(TLObject):
         self.max_display_duration = max_display_duration
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.min_display_duration is None, self.max_display_duration is None}) > 1:
+            raise TLSerializationError("sponsoredMessage fields min_display_duration, max_display_duration share flags.15: set all of them or none")
         flags = 0
         if self.recommended:
             flags |= 1 << 5
@@ -39862,6 +39959,8 @@ class AvailableReaction(TLObject):
         self.center_icon = center_icon
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.around_animation is None, self.center_icon is None}) > 1:
+            raise TLSerializationError("availableReaction fields around_animation, center_icon share flags.1: set all of them or none")
         flags = 0
         if self.inactive:
             flags |= 1 << 0
@@ -40119,6 +40218,8 @@ class AttachMenuBot(TLObject):
         self.icons = icons
 
     def write_body(self, w: TLWriter) -> None:
+        if self.show_in_attach_menu and self.peer_types is None:
+            raise TLSerializationError("attachMenuBot.show_in_attach_menu shares flags.3 with peer_types, which it needs set")
         flags = 0
         if self.inactive:
             flags |= 1 << 0
@@ -42178,6 +42279,8 @@ class MessageExtendedMediaPreview(TLObject):
         self.video_duration = video_duration
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.w is None, self.h is None}) > 1:
+            raise TLSerializationError("messageExtendedMediaPreview fields w, h share flags.0: set all of them or none")
         flags = 0
         if self.w is not None:
             flags |= 1 << 0
@@ -44745,6 +44848,8 @@ class Boost(TLObject):
         self.stars = stars
 
     def write_body(self, w: TLWriter) -> None:
+        if self.giveaway and self.giveaway_msg_id is None:
+            raise TLSerializationError("boost.giveaway shares flags.2 with giveaway_msg_id, which it needs set")
         flags = 0
         if self.gift:
             flags |= 1 << 1
@@ -46743,6 +46848,8 @@ class RequestedPeerUser(TLObject):
         self.photo = photo
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.first_name is None, self.last_name is None}) > 1:
+            raise TLSerializationError("requestedPeerUser fields first_name, last_name share flags.0: set all of them or none")
         flags = 0
         if self.first_name is not None:
             flags |= 1 << 0
@@ -47084,6 +47191,8 @@ class FactCheck(TLObject):
         self.hash = hash
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.country is None, self.text is None}) > 1:
+            raise TLSerializationError("factCheck fields country, text share flags.1: set all of them or none")
         flags = 0
         if self.need_check:
             flags |= 1 << 0
@@ -47399,6 +47508,12 @@ class StarsTransaction(TLObject):
         self.ads_proceeds_to_date = ads_proceeds_to_date
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.transaction_date is None, self.transaction_url is None}) > 1:
+            raise TLSerializationError("starsTransaction fields transaction_date, transaction_url share flags.5: set all of them or none")
+        if len({self.starref_peer is None, self.starref_amount is None}) > 1:
+            raise TLSerializationError("starsTransaction fields starref_peer, starref_amount share flags.17: set all of them or none")
+        if len({self.ads_proceeds_from_date is None, self.ads_proceeds_to_date is None}) > 1:
+            raise TLSerializationError("starsTransaction fields ads_proceeds_from_date, ads_proceeds_to_date share flags.23: set all of them or none")
         flags = 0
         if self.refund:
             flags |= 1 << 3
@@ -48218,6 +48333,24 @@ class StarGift(TLObject):
         self.background = background
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.availability_remains is None, self.availability_total is None}) > 1:
+            raise TLSerializationError("starGift fields availability_remains, availability_total share flags.0: set all of them or none")
+        if self.limited and self.availability_remains is None:
+            raise TLSerializationError("starGift.limited shares flags.0 with availability_remains, availability_total, which it needs set")
+        if len({self.first_sale_date is None, self.last_sale_date is None}) > 1:
+            raise TLSerializationError("starGift fields first_sale_date, last_sale_date share flags.1: set all of them or none")
+        if self.sold_out and self.first_sale_date is None:
+            raise TLSerializationError("starGift.sold_out shares flags.1 with first_sale_date, last_sale_date, which it needs set")
+        if len({self.per_user_total is None, self.per_user_remains is None}) > 1:
+            raise TLSerializationError("starGift fields per_user_total, per_user_remains share flags.8: set all of them or none")
+        if self.limited_per_user and self.per_user_total is None:
+            raise TLSerializationError("starGift.limited_per_user shares flags.8 with per_user_total, per_user_remains, which it needs set")
+        if len({self.auction_slug is None, self.gifts_per_round is None, self.auction_start_date is None}) > 1:
+            raise TLSerializationError("starGift fields auction_slug, gifts_per_round, auction_start_date share flags.11: set all of them or none")
+        if self.auction and self.auction_slug is None:
+            raise TLSerializationError("starGift.auction shares flags.11 with auction_slug, gifts_per_round, auction_start_date, which it needs set")
+        if len({self.availability_resale is None, self.resell_min_stars is None}) > 1:
+            raise TLSerializationError("starGift fields availability_resale, resell_min_stars share flags.4: set all of them or none")
         flags = 0
         if self.limited:
             flags |= 1 << 0
@@ -48438,6 +48571,8 @@ class StarGiftUnique(TLObject):
         self.craft_chance_permille = craft_chance_permille
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.value_amount is None, self.value_currency is None, self.value_usd_amount is None}) > 1:
+            raise TLSerializationError("starGiftUnique fields value_amount, value_currency, value_usd_amount share flags.8: set all of them or none")
         flags = 0
         if self.require_premium:
             flags |= 1 << 6
@@ -50889,6 +51024,8 @@ class StarGiftAuctionStateFinished(TLObject):
         self.fragment_listed_url = fragment_listed_url
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.fragment_listed_count is None, self.fragment_listed_url is None}) > 1:
+            raise TLSerializationError("starGiftAuctionStateFinished fields fragment_listed_count, fragment_listed_url share flags.1: set all of them or none")
         flags = 0
         if self.listed_count is not None:
             flags |= 1 << 0
@@ -50952,6 +51089,8 @@ class StarGiftAuctionUserState(TLObject):
         self.acquired_count = acquired_count
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.bid_amount is None, self.bid_date is None, self.min_bid_amount is None, self.bid_peer is None}) > 1:
+            raise TLSerializationError("starGiftAuctionUserState fields bid_amount, bid_date, min_bid_amount, bid_peer share flags.0: set all of them or none")
         flags = 0
         if self.returned:
             flags |= 1 << 1

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Self
 
+from ...errors import TLSerializationError
 from ...tl import TLFunction, TLReader, TLWriter
 
 if TYPE_CHECKING:
@@ -1259,6 +1260,8 @@ class InitTakeoutSession(TLFunction["base.account.Takeout"]):
         self.file_max_size = file_max_size
 
     def write_body(self, w: TLWriter) -> None:
+        if self.files and self.file_max_size is None:
+            raise TLSerializationError("account.initTakeoutSession.files shares flags.5 with file_max_size, which it needs set")
         flags = 0
         if self.contacts:
             flags |= 1 << 0

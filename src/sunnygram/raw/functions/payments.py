@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Self
 
+from ...errors import TLSerializationError
 from ...tl import TLFunction, TLReader, TLWriter
 
 if TYPE_CHECKING:
@@ -1200,6 +1201,8 @@ class GetConnectedStarRefBots(TLFunction["base.payments.ConnectedStarRefBots"]):
         self.limit = limit
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.offset_date is None, self.offset_link is None}) > 1:
+            raise TLSerializationError("payments.getConnectedStarRefBots fields offset_date, offset_link share flags.2: set all of them or none")
         flags = 0
         if self.offset_date is not None:
             flags |= 1 << 2

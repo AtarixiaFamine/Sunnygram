@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Self
 
+from ...errors import TLSerializationError
 from ...tl import TLFunction, TLReader, TLWriter
 
 if TYPE_CHECKING:
@@ -450,6 +451,8 @@ class JoinGroupCall(TLFunction["base.Updates"]):
         self.params = params
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.public_key is None, self.block is None}) > 1:
+            raise TLSerializationError("phone.joinGroupCall fields public_key, block share flags.3: set all of them or none")
         flags = 0
         if self.muted:
             flags |= 1 << 0
@@ -782,6 +785,8 @@ class ToggleGroupCallRecord(TLFunction["base.Updates"]):
         self.video_portrait = video_portrait
 
     def write_body(self, w: TLWriter) -> None:
+        if self.video and self.video_portrait is None:
+            raise TLSerializationError("phone.toggleGroupCallRecord.video shares flags.2 with video_portrait, which it needs set")
         flags = 0
         if self.start:
             flags |= 1 << 0
@@ -1272,6 +1277,10 @@ class CreateConferenceCall(TLFunction["base.Updates"]):
         self.params = params
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.public_key is None, self.block is None, self.params is None}) > 1:
+            raise TLSerializationError("phone.createConferenceCall fields public_key, block, params share flags.3: set all of them or none")
+        if self.join and self.public_key is None:
+            raise TLSerializationError("phone.createConferenceCall.join shares flags.3 with public_key, block, params, which it needs set")
         flags = 0
         if self.muted:
             flags |= 1 << 0

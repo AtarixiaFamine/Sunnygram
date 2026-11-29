@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Self
 
+from ...errors import TLSerializationError
 from ...tl import TLFunction, TLReader, TLWriter
 
 if TYPE_CHECKING:
@@ -907,6 +908,8 @@ class FinishPasskeyLogin(TLFunction["base.auth.Authorization"]):
         self.from_auth_key_id = from_auth_key_id
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.from_dc_id is None, self.from_auth_key_id is None}) > 1:
+            raise TLSerializationError("auth.finishPasskeyLogin fields from_dc_id, from_auth_key_id share flags.0: set all of them or none")
         flags = 0
         if self.from_dc_id is not None:
             flags |= 1 << 0

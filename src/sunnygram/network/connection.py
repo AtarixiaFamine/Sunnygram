@@ -22,10 +22,12 @@ sequence number the server will not accept: each has a correction, and the
 request that tripped it is sent again under a new id once the correction is in.
 That retry is why a caller can ignore all of it.
 
-What is not here yet: reconnecting a dropped socket and following the *_MIGRATE
+What is not here: reconnecting a dropped socket and following the *_MIGRATE
 errors to another datacenter. Both need to decide which datacenter to talk to
 and where the auth key for it is kept, which is the invoker's job above this.
-A dropped connection therefore ends every waiting call and stays down.
+A dropped connection therefore ends every waiting call and stays down, and says
+so through wait_down, so that whoever owns the rebuilding does not have to find
+out by making a call.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ import asyncio
 import logging
 import platform
 import secrets
+import time
 from collections import deque
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -214,11 +217,13 @@ class Connection:
         "_acker",
         "_pinger",
         "_failure",
+        "_down",
         "_inited",
         "_timeout",
         "_flood_threshold",
         "_ping_interval",
         "_pong_timeout",
+        "_heard",
     )
 
     def __init__(
@@ -244,6 +249,9 @@ class Connection:
         self._flood_threshold = flood_threshold
         self._ping_interval = ping_interval
         self._pong_timeout = pong_timeout
+        # When the server last sent anything at all. A ping that is late while
+        # the server is still talking is stuck behind our own traffic, not lost.
+        self._heard = time.monotonic()
 
         self._pending: dict[int, _Pending] = {}
         # Backpressure rather than an error: a caller that would overflow the
@@ -268,6 +276,9 @@ class Connection:
         self._acker: asyncio.Task[None] | None = None
         self._pinger: asyncio.Task[None] | None = None
         self._failure: BaseException | None = None
+        # Set the first time this connection stops being usable, whichever way
+        # that happens, and never cleared: a connection does not come back.
+        self._down = asyncio.Event()
         self._inited = client is None
 
     def __repr__(self) -> str:
@@ -336,6 +347,19 @@ class Connection:
         """
         return self._unknown
 
+    async def wait_down(self) -> None:
+        """Wait until this connection has stopped being usable.
+
+        Returns when the socket breaks, when a ping goes unanswered, when the
+        reader fails, or when the connection is closed, and returns at once for
+        one that is already down. It says nothing about why; the reason is on
+        the calls that were waiting. This is what lets the layer above rebuild a
+        dead connection the moment it dies instead of the next time a call
+        happens to need one, which for a program that mostly listens can be
+        never.
+        """
+        await self._down.wait()
+
     async def start(self) -> None:
         """Start the reader and the housekeeping that goes with it."""
         if self._reader is not None:
@@ -353,14 +377,21 @@ class Connection:
         for task in (self._reader, self._acker, self._pinger):
             if task is not None:
                 task.cancel()
-        for task in (self._reader, self._acker, self._pinger):
-            if task is not None:
-                # Cancellation is the expected outcome; a reader that stopped on
-                # its own already recorded why in _failure.
-                await asyncio.gather(task, return_exceptions=True)
-        self._reader = self._acker = self._pinger = None
-        self._settle_pending(TransportClosed("the connection was closed"))
-        await self._transport.close()
+        try:
+            for task in (self._reader, self._acker, self._pinger):
+                if task is not None:
+                    # Cancellation is the expected outcome; a reader that
+                    # stopped on its own already recorded why in _failure.
+                    await asyncio.gather(task, return_exceptions=True)
+        finally:
+            # Whatever happens to whoever is closing us, the socket goes down.
+            # The layer above closes a connection from a task that can itself
+            # be cancelled, and a close that stops halfway leaves a transport
+            # that nothing holds a reference to and nothing will ever close.
+            self._reader = self._acker = self._pinger = None
+            self._settle_pending(TransportClosed("the connection was closed"))
+            self._down.set()
+            await self._transport.close()
 
     async def __aenter__(self) -> Self:
         await self.start()
@@ -514,6 +545,7 @@ class Connection:
             while True:
                 try:
                     frame = await self._transport.receive()
+                    self._heard = time.monotonic()
                     # One reader, so decrypting in a thread cannot let two
                     # frames through the replay window at once: the next read
                     # does not start until this one has been accounted for.
@@ -747,25 +779,55 @@ class Connection:
                 disconnect_delay=PING_DISCONNECT_DELAY,
             )
             try:
-                await self._call(ping, self._pong_timeout, metered=False)
+                answered = await self._ping(ping)
             except TransportError:
                 # The reader has seen the same break and is ending the
                 # connection for itself.
                 return
-            except TimeoutError:
+            if not answered:
                 _log.warning(
-                    "dc %s did not answer a ping in %.0fs, dropping the connection",
+                    "dc %s sent nothing for %.0fs and did not answer a ping, "
+                    "dropping the connection",
                     self._dc_id or "?",
                     self._pong_timeout,
                 )
                 self._die(
                     TransportClosed(
-                        "the server did not answer a ping within "
+                        "the server did not answer a ping and sent nothing for "
                         f"{self._pong_timeout:.0f} seconds, so this connection "
                         "is not carrying anything any more"
                     )
                 )
                 return
+
+    async def _ping(self, ping: TLFunction[Any]) -> bool:
+        """Send a ping and wait for its answer while the server is still talking.
+
+        The deadline is the pong timeout of silence, not of waiting. A ping goes
+        out behind whatever is already in the socket, and on a connection busy
+        uploading that can be megabytes on a slow line: the server then hears it
+        late and answers late, while still answering every uploaded part. Timing
+        the ping alone dropped exactly those connections, healthy and busy. A
+        connection that has truly stopped still sends nothing, and is still
+        caught after the same timeout.
+        """
+        if not self.running:
+            raise self._closed_error()
+        pending = _Pending(ping)
+        await self._dispatch(pending)
+        sent = time.monotonic()
+        try:
+            while True:
+                quiet_since = max(sent, self._heard)
+                remaining = quiet_since + self._pong_timeout - time.monotonic()
+                if remaining <= 0:
+                    return False
+                done, _ = await asyncio.wait({pending.future}, timeout=remaining)
+                if done:
+                    pending.future.result()
+                    return True
+        finally:
+            self._pending.pop(pending.msg_id, None)
 
     def _die(self, error: BaseException) -> None:
         """End this connection from the inside, instead of waiting on a socket.
@@ -784,6 +846,9 @@ class Connection:
         """End every waiting call with the same reason."""
         if self._failure is None:
             self._failure = error
+        # After the failure is recorded, so that whoever wakes up and asks
+        # whether this connection is running gets the answer it was woken for.
+        self._down.set()
         pending, self._pending = self._pending, {}
         for waiting in pending.values():
             waiting.fail(error)

@@ -112,41 +112,106 @@ def channel_of(update: object) -> int:
     return 0
 
 
+_SHORT_PTS = (
+    types.UpdateShortMessage,
+    types.UpdateShortChatMessage,
+    types.UpdateShortSentMessage,
+)
+
+# Which counter each constructor moves, worked out the first time one of them
+# arrives and remembered. Keyed by the class, which is what makes it safe: the
+# answer is a property of the constructor and not of the update in hand. The
+# pts lists are class membership, and every constructor in the schema with a
+# qts field declares it as a plain int, so no instance of a type that carries
+# one can turn up without it. Bounded by the schema rather than by traffic,
+# since the keys are generated classes and there are only so many of them.
+_COUNTER_KINDS: dict[type, str | None] = {}
+
+
+def _kind_of(update: object) -> str | None:
+    """Which counter a constructor moves, decided once per constructor.
+
+    The order of the checks is the order of the streams, and the channel one
+    comes first because its constructors carry pts too and count separately.
+
+    A channel update is told apart by where it keeps the channel it is about,
+    which is a property of the constructor as well: some name it and the ones
+    carrying a message say it through that message's peer. Asked here, the
+    answer costs a getattr once per constructor rather than once per update.
+    """
+    if isinstance(update, _CHANNEL_PTS):
+        if isinstance(getattr(update, "channel_id", None), int):
+            return "channel"
+        return "channel in message"
+    if isinstance(update, _COMMON_PTS):
+        return "pts"
+    if _qts_of(update) is not None:
+        return "qts"
+    if isinstance(update, _SHORT_PTS):
+        # The compact forms the server sends with no container around them.
+        return "pts"
+    return None
+
+
 def counter_of(update: object) -> Counter | None:
     """The counter this update moves, if it moves one.
 
     Most updates do not. A user going online changes nothing that has to be
     replayed in order, so it carries no counter and is simply delivered.
+
+    This is asked once per update on the receive path, and it was the most
+    expensive thing there, because an update that moves no counter only found
+    that out by falling through every check there is. Which counter a
+    constructor moves is a property of the constructor, so the deciding happens
+    once per constructor in _kind_of and is a lookup afterwards.
+
+    What stays per update is a channel update that names no channel, since that
+    is a value rather than a constructor. Where it would have named one is a
+    property of the type, and _kind_of settles that too.
     """
-    if isinstance(update, _CHANNEL_PTS):
-        channel_id = _channel_id(update)
-        if channel_id == 0:
-            # A channel update that does not say which channel. Nothing in the
-            # schema produces this, so it means the server sent something
-            # malformed or a later layer moved the field. Counting it would
-            # write a mark under the id zero, which belongs to no channel, and
-            # then keep it: a junk entry that persists to storage and is
-            # compared against for the life of the session. Better to hand it
-            # over uncounted, which costs the ordering of one update rather
-            # than the state of a channel that does not exist.
-            _log.warning(
-                "a %s arrived without a channel to belong to, so it is "
-                "delivered without moving any counter",
-                type(update).__name__,
-            )
-            return None
-        return Counter("channel", update.pts, update.pts_count, channel_id=channel_id)
-    if isinstance(update, _COMMON_PTS):
-        return Counter("pts", update.pts, update.pts_count)
-    qts = _qts_of(update)
-    if qts is not None:
+    try:
+        kind = _COUNTER_KINDS[type(update)]
+    except KeyError:
+        kind = _COUNTER_KINDS.setdefault(type(update), _kind_of(update))
+    if kind is None:
+        return None
+    if kind == "pts":
+        return Counter(
+            "pts",
+            update.pts,  # type: ignore[attr-defined]
+            update.pts_count,  # type: ignore[attr-defined]
+        )
+    if kind == "qts":
         # qts counts one at a time, and the schema gives no count field for it.
+        qts = _qts_of(update)
+        if qts is None:
+            return None
         return Counter("qts", qts, 1)
-    if isinstance(update, (types.UpdateShortMessage, types.UpdateShortChatMessage)):
-        return Counter("pts", update.pts, update.pts_count)
-    if isinstance(update, types.UpdateShortSentMessage):
-        return Counter("pts", update.pts, update.pts_count)
-    return None
+    if kind == "channel":
+        channel_id: int = update.channel_id  # type: ignore[attr-defined]
+    else:
+        channel_id = _channel_in_message(update)
+    if channel_id == 0:
+        # A channel update that does not say which channel. Nothing in the
+        # schema produces this, so it means the server sent something
+        # malformed or a later layer moved the field. Counting it would
+        # write a mark under the id zero, which belongs to no channel, and
+        # then keep it: a junk entry that persists to storage and is
+        # compared against for the life of the session. Better to hand it
+        # over uncounted, which costs the ordering of one update rather
+        # than the state of a channel that does not exist.
+        _log.warning(
+            "a %s arrived without a channel to belong to, so it is "
+            "delivered without moving any counter",
+            type(update).__name__,
+        )
+        return None
+    return Counter(
+        "channel",
+        update.pts,  # type: ignore[attr-defined]
+        update.pts_count,  # type: ignore[attr-defined]
+        channel_id=channel_id,
+    )
 
 
 def judge(state: UpdateState, counter: Counter) -> Verdict:
@@ -210,6 +275,11 @@ def _channel_id(update: object) -> int:
     named = getattr(update, "channel_id", None)
     if isinstance(named, int):
         return named
+    return _channel_in_message(update)
+
+
+def _channel_in_message(update: object) -> int:
+    """The channel an update says through the message it carries, or zero."""
     message = getattr(update, "message", None)
     if isinstance(message, (types.Message, types.MessageService)):
         peer = message.peer_id

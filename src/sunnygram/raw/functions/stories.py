@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Self
 
+from ...errors import TLSerializationError
 from ...tl import TLFunction, TLReader, TLWriter
 
 if TYPE_CHECKING:
@@ -98,6 +99,8 @@ class SendStory(TLFunction["base.Updates"]):
         self.music = music
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.fwd_from_id is None, self.fwd_from_story is None}) > 1:
+            raise TLSerializationError("stories.sendStory fields fwd_from_id, fwd_from_story share flags.6: set all of them or none")
         flags = 0
         if self.pinned:
             flags |= 1 << 2
@@ -211,6 +214,8 @@ class EditStory(TLFunction["base.Updates"]):
         self.music = music
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.caption is None, self.entities is None}) > 1:
+            raise TLSerializationError("stories.editStory fields caption, entities share flags.1: set all of them or none")
         flags = 0
         if self.media is not None:
             flags |= 1 << 0

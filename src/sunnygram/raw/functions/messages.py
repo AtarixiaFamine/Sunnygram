@@ -22,6 +22,7 @@ import struct
 
 from typing import TYPE_CHECKING, Self
 
+from ...errors import TLSerializationError
 from ...tl import TLFunction, TLReader, TLWriter
 
 if TYPE_CHECKING:
@@ -4878,6 +4879,8 @@ class RequestUrlAuth(TLFunction["base.UrlAuthResult"]):
         self.in_app_origin = in_app_origin
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.peer is None, self.msg_id is None, self.button_id is None}) > 1:
+            raise TLSerializationError("messages.requestUrlAuth fields peer, msg_id, button_id share flags.1: set all of them or none")
         flags = 0
         if self.peer is not None:
             flags |= 1 << 1
@@ -4947,6 +4950,8 @@ class AcceptUrlAuth(TLFunction["base.UrlAuthResult"]):
         self.match_code = match_code
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.peer is None, self.msg_id is None, self.button_id is None}) > 1:
+            raise TLSerializationError("messages.acceptUrlAuth fields peer, msg_id, button_id share flags.1: set all of them or none")
         flags = 0
         if self.write_allowed:
             flags |= 1 << 0
@@ -5803,6 +5808,8 @@ class GetExportedChatInvites(TLFunction["base.messages.ExportedChatInvites"]):
         self.limit = limit
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.offset_date is None, self.offset_link is None}) > 1:
+            raise TLSerializationError("messages.getExportedChatInvites fields offset_date, offset_link share flags.2: set all of them or none")
         flags = 0
         if self.revoked:
             flags |= 1 << 3
@@ -6769,6 +6776,8 @@ class TranslateText(TLFunction["base.messages.TranslatedText"]):
         self.tone = tone
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.peer is None, self.id is None}) > 1:
+            raise TLSerializationError("messages.translateText fields peer, id share flags.0: set all of them or none")
         flags = 0
         if self.peer is not None:
             flags |= 1 << 0
@@ -10828,6 +10837,8 @@ class TranslateRichMessage(TLFunction["base.messages.TranslatedRichMessage"]):
         self.tone = tone
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.peer is None, self.id is None}) > 1:
+            raise TLSerializationError("messages.translateRichMessage fields peer, id share flags.0: set all of them or none")
         flags = 0
         if self.peer is not None:
             flags |= 1 << 0

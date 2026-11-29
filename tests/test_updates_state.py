@@ -7,12 +7,14 @@ in the update layer goes wrong here first.
 
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from sunnygram.raw import types
 from sunnygram.storage import UpdateState
 from sunnygram.updates import Verdict, counter_of, judge, seq_verdict
-from sunnygram.updates.state import apply, channel_of
+from sunnygram.updates.state import _CHANNEL_PTS, _COUNTER_KINDS, apply, channel_of
 
 
 def a_message(peer: types.PeerChannel | types.PeerUser | None = None) -> types.Message:
@@ -219,6 +221,69 @@ class TestEveryCounterTheSchemaGives:
             channel_id=55, max_id=9, still_unread_count=0, pts=7
         )
         assert counter_of(read) is None
+
+
+class TestDecidingOncePerConstructor:
+    """What the per-constructor answer is allowed to depend on.
+
+    Which counter an update moves is worked out once for its constructor and
+    looked up for every later one, so anything the answer rests on has to be a
+    property of the constructor and not of the update in hand. Nothing in the
+    schema breaks that today. These say so, because a schema that changed it
+    would otherwise break the ordering silently and only for the second update
+    of its kind.
+    """
+
+    def test_a_channel_update_always_has_somewhere_to_name_its_channel(self):
+        # Where a channel update keeps its channel is decided per constructor,
+        # so a field that were optional would let one instance name a channel
+        # and the next not, and only the first of them would be read correctly.
+        for constructor in _CHANNEL_PTS:
+            parameters = inspect.signature(constructor.__init__).parameters
+            carries = [
+                name
+                for name in ("channel_id", "message")
+                if name in parameters
+                and parameters[name].default is inspect.Parameter.empty
+            ]
+            assert carries, f"{constructor.QUALNAME} names no channel to require"
+
+    def test_a_qts_field_is_never_optional(self):
+        # The same for qts, which is read off the object rather than matched
+        # against a list, and so decides by whether the field is there at all.
+        for name in dir(types):
+            constructor = getattr(types, name)
+            if not inspect.isclass(constructor):
+                continue
+            if "qts" not in getattr(constructor, "__slots__", ()):
+                continue
+            parameter = inspect.signature(constructor.__init__).parameters["qts"]
+            assert parameter.default is inspect.Parameter.empty, (
+                f"{name} may arrive without the qts it is counted by"
+            )
+
+    @pytest.mark.parametrize("malformed_first", [True, False])
+    def test_the_first_of_its_kind_does_not_decide_for_the_rest(
+        self, malformed_first
+    ):
+        # A channel update that names no channel is uncounted, and it is the
+        # one case still settled per update. Whichever of the two is seen
+        # first, both have to read the same way.
+        good = types.UpdateNewChannelMessage(
+            message=a_message(types.PeerChannel(channel_id=55)), pts=7, pts_count=1
+        )
+        malformed = types.UpdateNewChannelMessage(
+            message=a_message(types.PeerUser(user_id=7)), pts=7, pts_count=1
+        )
+        order = [malformed, good] if malformed_first else [good, malformed]
+
+        _COUNTER_KINDS.clear()
+        answers = {update: counter_of(update) for update in order}
+
+        assert answers[malformed] is None
+        counter = answers[good]
+        assert counter is not None
+        assert (counter.kind, counter.channel_id) == ("channel", 55)
 
 
 class TestJudging:

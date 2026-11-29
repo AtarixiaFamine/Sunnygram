@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Self
 
+from ...errors import TLSerializationError
 from ...tl import TLFunction, TLReader, TLWriter
 
 if TYPE_CHECKING:
@@ -325,6 +326,8 @@ class CreateChannel(TLFunction["base.Updates"]):
         self.ttl_period = ttl_period
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.geo_point is None, self.address is None}) > 1:
+            raise TLSerializationError("channels.createChannel fields geo_point, address share flags.2: set all of them or none")
         flags = 0
         if self.broadcast:
             flags |= 1 << 0

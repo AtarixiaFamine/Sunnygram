@@ -329,6 +329,79 @@ def packed_layout(definition: Definition) -> str | None:
     return "<" + "".join(codes)
 
 
+@dataclass(frozen=True)
+class SharedBit:
+    """A flag bit that more than one field hangs off.
+
+    A conditional field is on the wire exactly when its bit is set, so every
+    value field on a shared bit is there or none is. message.views and
+    message.forwards are the plain case: set one and leave the other None and
+    the bit goes up, one int is written where the reader expects two, and
+    everything after it is read from the wrong offset. A true flag on the same
+    bit is the other case: user.bot raised with no bot_info_version sets a bit
+    that promises a field which is not there.
+    """
+
+    container: str
+    bit: int
+    flags: tuple[Param, ...]
+    values: tuple[Param, ...]
+
+
+def shared_bits(definition: Definition) -> list[SharedBit]:
+    """The bits of a definition that can be written inconsistently.
+
+    A bit carrying only true flags is not one of them: two flags disagreeing
+    still writes a readable bit, just one that reads back raised for both.
+    """
+    by_bit: dict[tuple[str, int], list[Param]] = {}
+    for param in definition.params:
+        if param.flag is not None:
+            by_bit.setdefault(param.flag, []).append(param)
+    shared = []
+    for (container, bit), params in by_bit.items():
+        flags = tuple(param for param in params if param.type == FLAG)
+        values = tuple(param for param in params if param.type != FLAG)
+        if len(values) > 1 or (values and flags):
+            shared.append(SharedBit(container, bit, flags, values))
+    return shared
+
+
+def shared_bit_checks(definition: Definition, names: dict[str, str]) -> list[str]:
+    """The statements write_body opens with, refusing a shared bit set halfway.
+
+    Only what would write malformed bytes is refused. Values given with their
+    true flag left down still write a readable object, the flag reading back
+    raised, so that stays allowed rather than breaking code that relies on it.
+    """
+    lines: list[str] = []
+    for shared in shared_bits(definition):
+        where = f"{shared.container}.{shared.bit}"
+        values = [names[param.name] for param in shared.values]
+        if len(values) > 1:
+            tests = ", ".join(f"self.{name} is None" for name in values)
+            message = (
+                f"{definition.name} fields {', '.join(values)} share {where}: "
+                "set all of them or none"
+            )
+            lines += [
+                f"        if len({{{tests}}}) > 1:",
+                f'            raise TLSerializationError("{message}")',
+            ]
+        # With the values settled as all or none, the first stands for them all.
+        for flag in shared.flags:
+            name = names[flag.name]
+            message = (
+                f"{definition.name}.{name} shares {where} with "
+                f"{', '.join(values)}, which it needs set"
+            )
+            lines += [
+                f"        if self.{name} and self.{values[0]} is None:",
+                f'            raise TLSerializationError("{message}")',
+            ]
+    return lines
+
+
 def emit_class(definition: Definition, ctx: Context) -> list[str]:
     containers = {param.name for param in definition.params if param.type == FLAGS}
     fields = [param for param in definition.params if param.type != FLAGS]
@@ -398,7 +471,7 @@ def emit_class(definition: Definition, ctx: Context) -> list[str]:
 
     layout = packed_layout(definition)
     lines.append("    def write_body(self, w: TLWriter) -> None:")
-    body: list[str] = []
+    body = shared_bit_checks(definition, names)
     for container in sorted(live):
         body.append(f"        {container} = 0")
         for param in fields:
@@ -549,6 +622,8 @@ def emit_definitions_module(
         typing_names.append("cast")
 
     packs = any(packed_layout(definition) for definition in definitions)
+    # A module with a shared flag bit raises when one is set halfway.
+    refuses = any(shared_bits(definition) for definition in definitions)
 
     lines = header(layer)
     lines += [
@@ -570,6 +645,7 @@ def emit_definitions_module(
         "",
         f"from typing import {', '.join(typing_names)}",
         "",
+        "from ...errors import TLSerializationError" if refuses else "",
         f"from ...tl import {', '.join(sorted(imports))}",
     ]
     # An empty line where the import would have been leaves two blank lines in

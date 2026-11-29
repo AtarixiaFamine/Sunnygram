@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Self
 
+from ...errors import TLSerializationError
 from ...tl import TLObject, TLReader, TLWriter
 
 if TYPE_CHECKING:
@@ -72,6 +73,8 @@ class PaymentForm(TLObject):
         self.users = users
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.native_provider is None, self.native_params is None}) > 1:
+            raise TLSerializationError("payments.paymentForm fields native_provider, native_params share flags.4: set all of them or none")
         flags = 0
         if self.can_save_credentials:
             flags |= 1 << 2
@@ -1342,6 +1345,8 @@ class ResaleStarGifts(TLObject):
         self.users = users
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.attributes is None, self.attributes_hash is None}) > 1:
+            raise TLSerializationError("payments.resaleStarGifts fields attributes, attributes_hash share flags.1: set all of them or none")
         flags = 0
         if self.next_offset is not None:
             flags |= 1 << 0
@@ -1473,6 +1478,10 @@ class UniqueStarGiftValueInfo(TLObject):
         self.fragment_listed_url = fragment_listed_url
 
     def write_body(self, w: TLWriter) -> None:
+        if len({self.last_sale_date is None, self.last_sale_price is None}) > 1:
+            raise TLSerializationError("payments.uniqueStarGiftValueInfo fields last_sale_date, last_sale_price share flags.0: set all of them or none")
+        if len({self.fragment_listed_count is None, self.fragment_listed_url is None}) > 1:
+            raise TLSerializationError("payments.uniqueStarGiftValueInfo fields fragment_listed_count, fragment_listed_url share flags.5: set all of them or none")
         flags = 0
         if self.last_sale_on_fragment:
             flags |= 1 << 1

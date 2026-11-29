@@ -16,6 +16,13 @@ underneath it, and a call made to the wrong datacenter arrives at the right one.
 Both are bounded: a server that keeps redirecting or a socket that keeps
 breaking gives up instead of spinning.
 
+A third thing, for a program that mostly listens: the home connection is rebuilt
+the moment it dies, not the next time a call needs it. A program that only
+receives updates makes no calls, and one that waited to be asked would sit deaf
+until something else noticed. The rebuilding is done by one task, and every other
+path to it goes through the same check made under the same lock, so a call and
+that task noticing one break build one connection between them.
+
 Reusing a stored key starts a session with no idea what time the server thinks
 it is, and MTProto message ids are timestamps, so the first exchange on one is
 also a clock synchronization: our first id may well be refused, and the message
@@ -27,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from types import TracebackType
@@ -101,6 +109,12 @@ MAX_ATTEMPTS = 4
 BACKOFF = 0.5
 MAX_BACKOFF = 8.0
 
+# How long the task that rebuilds a dead home connection waits between failed
+# attempts, at most. Longer than a call's ceiling, because a call has someone
+# waiting on it and this does not, and a network that is down for a minute is
+# better served by an occasional try than by a steady knock.
+REBUILD_CEILING = 30.0
+
 UPDATES_QUEUE = 512
 
 
@@ -149,6 +163,7 @@ class Invoker:
         "_started",
         "_options",
         "_lost_updates",
+        "_supervisor",
     )
 
     def __init__(
@@ -232,6 +247,8 @@ class Invoker:
         # live one keeps its own count, so the two together are what the update
         # layer reads, and a reconnect must not make the total go backwards.
         self._lost_updates = 0
+        # Watches the home connection and rebuilds it when it dies.
+        self._supervisor: asyncio.Task[None] | None = None
 
     def __repr__(self) -> str:
         where = "not started" if not self._started else f"dc={self._state.dc_id}"
@@ -319,6 +336,9 @@ class Invoker:
             self._state.dc_id = stored.dc_id
         self._started = True
         await self._reconnect()
+        self._supervisor = asyncio.create_task(
+            self._supervise(), name="sunnygram-supervisor"
+        )
         return self._state
 
     async def save(self) -> None:
@@ -327,6 +347,13 @@ class Invoker:
 
     async def close(self) -> None:
         """Put every connection down and let go of the storage."""
+        # Before anything else, so that nothing is rebuilt behind the back of
+        # what follows: whoever rebuilds checks this under the lock, and one
+        # already queued for it finds a closed invoker and refuses.
+        self._started = False
+        supervisor, self._supervisor = self._supervisor, None
+        if supervisor is not None:
+            supervisor.cancel()
         async with self._lock:
             connection, self._connection = self._connection, None
             elsewhere, self._elsewhere = self._elsewhere, {}
@@ -341,7 +368,13 @@ class Invoker:
             for pool in pools.values():
                 for held in pool:
                     await held.close()
-        self._started = False
+        if supervisor is not None:
+            # Last, and not trusting the cancel above to have worked: a call in
+            # the middle of finishing can swallow one (wait_for did, before
+            # Python 3.12), and a supervisor that survived it has to be able to
+            # find its own way out. Closing the connections wakes one that is
+            # waiting on them, and every turn of its loop looks at _started.
+            await asyncio.gather(supervisor, return_exceptions=True)
         # Whatever was learned and not yet written goes down now, while there
         # is still a storage open to write it to.
         await self._peers.flush()
@@ -559,10 +592,90 @@ class Invoker:
         """The current connection, rebuilt first if it is not usable."""
         connection = self._connection
         if connection is None or not connection.running:
-            await self._reconnect()
+            await self._revive()
             connection = self._connection
         assert connection is not None
         return connection
+
+    async def _revive(self) -> bool:
+        """Rebuild the home connection if it is down, and say whether it was.
+
+        The check and the rebuild are one step under the lock. Several things
+        can notice the same dead connection at once, a call and the task that
+        watches for exactly this among them, and each of them finding it down
+        and then rebuilding it unconditionally is how the second one puts down
+        the connection the first just built, along with everything already
+        sent on it. Whoever gets the lock second finds a live connection and
+        leaves it alone.
+        """
+        async with self._lock:
+            if not self._started:
+                raise SunnygramError("this invoker has been closed")
+            current = self._connection
+            if current is not None and current.running:
+                return False
+            await self._replace()
+            return True
+
+    async def _supervise(self) -> None:
+        """Keep a home connection standing, without waiting to be asked for one.
+
+        The connection ends itself when its socket breaks or a ping goes
+        unanswered, and rebuilding it was left to the next call that needed it.
+        A program that is only listening makes none, so it stayed deaf until the
+        update layer's watchdog, a quarter of an hour later, made one for it.
+
+        This waits on the connection instead of polling it, rebuilds through the
+        same checked path every call uses, and then says something on the new
+        session. A session the server has not heard from is sent no updates, and
+        the reply to a first call is what makes it start a session for us, which
+        the update layer then recovers from as it always has.
+        """
+        failures = 0
+        while self._started:
+            watched = self._connection
+            if watched is not None and watched.running:
+                failures = 0
+                await watched.wait_down()
+                if not self._started:
+                    return
+            try:
+                rebuilt = await self._revive()
+            except asyncio.CancelledError:
+                raise
+            except (SunnygramError, OSError) as failure:
+                if not self._started:
+                    return
+                # Nothing is listening where we dialled, or a handshake did not
+                # finish. Said once per failure and waited out with a backoff
+                # that has some chance in it, so a datacenter coming back does
+                # not meet every client in the world at the same instant.
+                failures += 1
+                delay = min(self._backoff * 2 ** (failures - 1), REBUILD_CEILING)
+                delay *= random.uniform(0.5, 1.0)
+                _log.warning(
+                    "could not rebuild the connection to dc %d (%s), trying "
+                    "again in %.1fs",
+                    self._state.dc_id,
+                    failure,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+                continue
+            if not rebuilt or not self._state.authorized:
+                # Someone else rebuilt it, and their call is what introduced the
+                # session. Or there is no account on it yet to send updates for.
+                continue
+            _log.info("the home connection was rebuilt, announcing the new session")
+            try:
+                await self.invoke(functions.updates.GetState())
+            except asyncio.CancelledError:
+                raise
+            except SunnygramError as failure:
+                # Whatever that was, the connection is either fine and the call
+                # was refused, which is not ours to fix, or broken again, which
+                # the next turn of this loop sees for itself.
+                _log.info("the call announcing the new session failed: %s", failure)
 
     async def _live_at(self, dc_id: int, *, bulk: bool = False) -> Connection:
         """A usable connection to one datacenter, for one call."""
@@ -697,6 +810,13 @@ class Invoker:
             if dc_id != self._state.dc_id:
                 connection = self._elsewhere.pop(dc_id, None)
                 self._authorized.discard(dc_id)
+            elif broken is not None and broken is not self._connection:
+                # A call that died on a connection already replaced, which is
+                # what happens when the home connection is rebuilt while calls
+                # are still failing on the old one. What is live now is not
+                # what broke, and putting it down would cost every call on it.
+                # Its count of lost updates was kept when it was replaced.
+                connection = broken
             else:
                 connection, self._connection = self._connection, None
                 self._retire(connection)
@@ -714,12 +834,21 @@ class Invoker:
             self._lost_updates += connection.dropped_updates
 
     async def _reconnect(self) -> None:
+        """Replace the home connection whether or not it is still usable.
+
+        For starting up and for moving home, where the live connection is the
+        wrong one. Anything that means "if it is down" is _revive.
+        """
         async with self._lock:
-            old, self._connection = self._connection, None
-            if old is not None:
-                self._retire(old)
-                await old.close()
-            self._connection = await self._open(self._state.dc_id, updates=True)
+            await self._replace()
+
+    async def _replace(self) -> None:
+        """Put the home connection down and build another. The lock is held."""
+        old, self._connection = self._connection, None
+        if old is not None:
+            self._retire(old)
+            await old.close()
+        self._connection = await self._open(self._state.dc_id, updates=True)
 
     async def _open(self, dc_id: int, *, updates: bool = False) -> Connection:
         """Build a connection to a datacenter, with a key for it.
