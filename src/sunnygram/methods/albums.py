@@ -17,8 +17,9 @@ already seen, so each part is handed to uploadMedia first and comes back as
 something with an id, and that is what goes into the call.
 
 Telegram allows ten in a group and mixes photos and videos freely, but nothing
-else: a document cannot share a group with a photo. That is checked here, since
-the server's refusal does not say which of the ten was the problem.
+else: a document cannot share a group with a photo or a video, and audio only
+groups with audio. That is checked here, since the server's refusal does not
+say which of the ten was the problem.
 """
 
 from __future__ import annotations
@@ -38,9 +39,44 @@ __all__ = ["ALBUM_LIMIT", "register_media", "send_album"]
 ALBUM_LIMIT = 10
 
 # Which media may share a group with which. A photo and a video are the same
-# kind of thing to Telegram here; everything else stands alone.
-_VISUAL = (types.InputMediaUploadedPhoto, types.InputMediaPhoto)
-_DOCUMENT = (types.InputMediaUploadedDocument, types.InputMediaDocument)
+# kind of thing to Telegram here, audio goes with audio, and a document with
+# documents. The groups are told apart by what a media says it is, not by its
+# class: a video and a PDF are both an uploaded document on the wire, and only
+# the attributes say which.
+_PHOTOS = (types.InputMediaUploadedPhoto, types.InputMediaPhoto)
+_GROUP_NAMES = {
+    "visual": "photos and videos",
+    "audio": "audio",
+    "document": "documents",
+}
+
+
+def _group_of(media: base.InputMedia) -> str | None:
+    """Which album group a media belongs to, or None when it cannot be told.
+
+    An uploaded document is a video when it carries the video attribute and was
+    not asked to arrive as a plain file, audio when it carries the audio one and
+    is not a voice note, and a document otherwise. A file Telegram already holds
+    is named by its id alone, which says nothing about what it is, so it is left
+    for the server to judge rather than refused on a guess. Counting such a file
+    as a document was what refused every album mixing photos with a held video.
+    """
+    if isinstance(media, _PHOTOS):
+        return "visual"
+    if not isinstance(media, types.InputMediaUploadedDocument):
+        return None
+    if media.force_file:
+        return "document"
+    for attribute in media.attributes or []:
+        if isinstance(attribute, types.DocumentAttributeVideo) and not getattr(
+            attribute, "round_message", False
+        ):
+            return "visual"
+        if isinstance(attribute, types.DocumentAttributeAudio) and not getattr(
+            attribute, "voice", False
+        ):
+            return "audio"
+    return "document"
 
 
 async def register_media(
@@ -104,12 +140,12 @@ def check_album(media: list[base.InputMedia]) -> None:
             f"an album holds at most {ALBUM_LIMIT} files, not {len(media)}; "
             "send them as several albums"
         )
-    visual = sum(isinstance(one, _VISUAL) for one in media)
-    documents = sum(isinstance(one, _DOCUMENT) for one in media)
-    if visual and documents:
+    groups = [name for name in _GROUP_NAMES if name in set(map(_group_of, media))]
+    if len(groups) > 1:
+        named = " and ".join(_GROUP_NAMES[group] for group in groups)
         raise ValueError(
-            "photos and videos group together and documents group together, "
-            "but the two cannot share one album"
+            "photos and videos group together, audio with audio and documents "
+            f"with documents, but {named} cannot share one album"
         )
 
 

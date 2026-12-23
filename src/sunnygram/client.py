@@ -1970,9 +1970,10 @@ class Client:
         """Send several files as one album, and answer with their messages.
 
         Each file is whatever send_file takes, and each is worked out the same
-        way. Photos and videos group together; documents group together; the
-        two cannot be mixed, and trying says so instead of failing on the
-        wire.
+        way. Photos and videos group together, audio with audio, and
+        documents with documents; the groups cannot be mixed, and trying says
+        so instead of failing on the wire. A file Telegram already holds says
+        nothing about its kind, so it is left for the server to judge.
 
         captions runs alongside files. Most clients show only the first under
         the whole block, so that is usually the only one worth setting.

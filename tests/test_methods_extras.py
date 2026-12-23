@@ -16,6 +16,7 @@ import pytest
 
 from mtproto_server import AUTH_KEY, ScriptedServer, Wire
 from sunnygram.errors import SunnygramError
+from sunnygram import methods
 from sunnygram.methods import albums, attachments, messages, reactions
 from sunnygram.network import Address, ClientInfo, Invoker
 from sunnygram.raw import functions, types
@@ -37,6 +38,41 @@ def uploaded_document() -> types.InputMediaUploadedDocument:
         file=types.InputFile(id=2, parts=1, name="a.pdf", md5_checksum=""),
         mime_type="application/pdf",
         attributes=[],
+    )
+
+
+def uploaded_video(
+    force_file: bool = False, round_message: bool = False
+) -> types.InputMediaUploadedDocument:
+    return types.InputMediaUploadedDocument(
+        file=types.InputFile(id=4, parts=1, name="a.mp4", md5_checksum=""),
+        mime_type="video/mp4",
+        attributes=[
+            types.DocumentAttributeVideo(
+                duration=3.0, w=640, h=360, round_message=round_message
+            )
+        ],
+        force_file=force_file,
+    )
+
+
+def uploaded_audio(voice: bool = False) -> types.InputMediaUploadedDocument:
+    return types.InputMediaUploadedDocument(
+        file=types.InputFile(id=5, parts=1, name="a.mp3", md5_checksum=""),
+        mime_type="audio/mpeg",
+        attributes=[types.DocumentAttributeAudio(duration=3, voice=voice)],
+    )
+
+
+def held_document() -> types.InputMediaDocument:
+    return types.InputMediaDocument(
+        id=types.InputDocument(id=6, access_hash=7, file_reference=b"")
+    )
+
+
+def held_photo() -> types.InputMediaPhoto:
+    return types.InputMediaPhoto(
+        id=types.InputPhoto(id=8, access_hash=9, file_reference=b"")
     )
 
 
@@ -198,6 +234,49 @@ class TestAlbums:
     def test_a_photo_and_a_document_cannot_share_one(self):
         with pytest.raises(ValueError, match="cannot share one album"):
             albums.check_album([uploaded_photo(), uploaded_document()])
+
+    def test_a_photo_and_an_uploaded_video_share_one(self):
+        # A video goes up as a document with the video attribute, and Telegram
+        # groups it with photos. Counting it as a document refused every
+        # carousel that mixed the two.
+        albums.check_album([uploaded_photo(), uploaded_video(), uploaded_photo()])
+
+    def test_a_photo_and_a_held_video_share_one(self):
+        # A held file is named by its id alone, so its kind cannot be told and
+        # it is left to the server, which accepts this.
+        albums.check_album([uploaded_photo(), held_document(), held_photo()])
+
+    def test_held_files_alone_are_never_refused_on_a_guess(self):
+        albums.check_album([held_document(), held_document()])
+
+    def test_tracks_group_together(self):
+        albums.check_album([uploaded_audio(), uploaded_audio()])
+
+    def test_a_track_and_a_photo_cannot_share_one(self):
+        with pytest.raises(ValueError, match="photos and videos and audio"):
+            albums.check_album([uploaded_photo(), uploaded_audio()])
+
+    def test_a_track_and_a_document_cannot_share_one(self):
+        with pytest.raises(ValueError, match="audio and documents"):
+            albums.check_album([uploaded_audio(), uploaded_document()])
+
+    def test_a_video_asked_as_a_file_is_a_document(self):
+        with pytest.raises(ValueError, match="cannot share one album"):
+            albums.check_album([uploaded_photo(), uploaded_video(force_file=True)])
+
+    def test_a_voice_note_and_a_round_video_are_not_counted_as_tracks_or_videos(self):
+        voice = uploaded_audio(voice=True)
+        round_video = uploaded_video(round_message=True)
+        with pytest.raises(ValueError, match="cannot share one album"):
+            albums.check_album([uploaded_photo(), round_video])
+        with pytest.raises(ValueError, match="cannot share one album"):
+            albums.check_album([uploaded_audio(), voice])
+
+    def test_built_with_as_media_a_photo_and_a_video_share_one(self):
+        handle = types.InputFile(id=3, parts=1, name="v.mp4", md5_checksum="")
+        video = methods.as_media(handle, "video", name="v.mp4", duration=3)
+        photo = methods.as_media(handle, "photo")
+        albums.check_album([photo, video])
 
     def test_too_many_files(self):
         with pytest.raises(ValueError, match="at most 10"):
